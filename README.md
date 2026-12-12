@@ -29,7 +29,9 @@ automates that glue so you can focus on the interesting part.
 3. **Service-ID fallback** — raw-socket banner grab when nmap is unsure
    (empty / `unknown` / `tcpwrapped`), nudging silent services and matching a
    signature table (ssh/http/ftp/smtp/pop3/imap/mysql/vnc/rdp/...). *(implemented)*
-4. **Username harvesting** — RID-brute, null sessions, LDAP anon bind, etc.
+4. **Username harvesting** — SMB RID-brute (netexec), RPC `enumdomusers`
+   (rpcclient null session), LDAP anonymous bind (ldapsearch); merged &
+   deduped, machine accounts dropped. *(implemented)*
 5. **Quick wins** — anonymous access + a built-in default-creds database.
 6. **Credential attack** — hybrid engine (pure Python + netexec/kerbrute/hydra)
    with anti-lockout, dedup, and credential reuse across services.

@@ -12,6 +12,7 @@ import sys
 from . import __version__
 from .enrich import searchsploit
 from .enrich.nse import discover_for_host, execute, load_script_db
+from .harvest.users import harvest
 from .model import HostResult
 from .scan.banner import identify_host
 from .scan.nmap_scan import NmapNotFound, escalating_scan
@@ -43,6 +44,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Skip the local searchsploit (Exploit-DB) lookup.")
     p.add_argument("--no-banner", action="store_true",
                    help="Skip raw-socket banner grabbing for unknown services.")
+    p.add_argument("--no-harvest", action="store_true",
+                   help="Skip username harvesting (SMB/RPC/LDAP) even if those "
+                        "ports are open.")
+    p.add_argument("--domain", default="",
+                   help="AD domain (helps LDAP harvesting build the base DN).")
     return p
 
 
@@ -93,6 +99,28 @@ def _enrich(h: HostResult, args, db) -> None:
                 print(f"    EDB-{edb}: {f.detail}")
 
 
+_SMB_PORTS = {139, 445}
+_LDAP_PORTS = {389, 636, 3268, 3269}
+
+
+def _harvest(h: HostResult, args) -> None:
+    open_nums = {p.port for p in h.open_ports}
+    has_smb = bool(open_nums & _SMB_PORTS)
+    has_ldap = bool(open_nums & _LDAP_PORTS)
+    if not (has_smb or has_ldap):
+        return
+    print("\n  Harvesting usernames (anonymous SMB/RPC/LDAP)...")
+    res = harvest(h.address, domain=args.domain,
+                  try_rid=has_smb, try_rpc=has_smb, try_ldap=has_ldap)
+    if not res.users:
+        print("    no usernames recovered (null/anon access likely denied)")
+        return
+    dom = f" [domain: {res.domain}]" if res.domain else ""
+    print(f"    {len(res.users)} user(s) via {', '.join(res.sources)}{dom}:")
+    print("      " + ", ".join(res.users[:30])
+          + (f" ... (+{len(res.users) - 30})" if len(res.users) > 30 else ""))
+
+
 def cmd_scan(target: str, args) -> int:
     extra: tuple[str, ...] = ()
     if args.ports:
@@ -117,6 +145,8 @@ def cmd_scan(target: str, args) -> int:
         _print_ports(h)
         if db:
             _enrich(h, args, db)
+        if not args.no_harvest:
+            _harvest(h, args)
     return 0
 
 
