@@ -22,8 +22,10 @@ automates that glue so you can focus on the interesting part.
    scan yields open ports. *(implemented)*
 2. **Dynamic NSE discovery** — from the detected service + product + version +
    CPE, discover the matching NSE scripts (incl. `*-vuln`) and `searchsploit`
-   entries from **local** databases (offline-first for the exam).
-   `--stealth` lists them instead of running them.
+   entries from **local** databases (offline-first for the exam). Auto-runs only
+   product-specific vulns + a curated high-value enum set; recommends the rest.
+   `--stealth` lists them instead of running; `--thorough` runs everything.
+   *(implemented)*
 3. **Service-ID fallback** — raw-socket banner grab when nmap is unsure.
 4. **Username harvesting** — RID-brute, null sessions, LDAP anon bind, etc.
 5. **Quick wins** — anonymous access + a built-in default-creds database.

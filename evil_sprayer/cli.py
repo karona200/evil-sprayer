@@ -1,7 +1,8 @@
 """evil-sprayer command-line entry point.
 
-Stage 1 is wired up (escalating nmap scan). Later stages (service-ID,
-username harvesting, credential attack, report) plug in here as they land.
+Stages wired: 1) escalating nmap scan, 2) dynamic NSE discovery + searchsploit.
+Later stages (service-ID, username harvesting, credential attack, report) plug
+in here as they land.
 """
 from __future__ import annotations
 
@@ -9,6 +10,9 @@ import argparse
 import sys
 
 from . import __version__
+from .enrich import searchsploit
+from .enrich.nse import discover_for_host, execute, load_script_db
+from .model import HostResult
 from .scan.nmap_scan import NmapNotFound, escalating_scan
 
 
@@ -23,15 +27,73 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-p", "--ports", default=None,
                    help="Restrict to these ports (nmap syntax, e.g. 22,80,443)")
     p.add_argument("--stealth", action="store_true",
-                   help="Do not run discovered vuln scripts; only list them "
-                        "with the exact nmap command to run.")
+                   help="Do not run discovered vuln/intrusive scripts; only list "
+                        "them with the exact nmap command.")
+    p.add_argument("--thorough", action="store_true",
+                   help="Also run the service-wide vuln/enum scripts, not just "
+                        "the product-specific ones.")
+    p.add_argument("--nse-brute", action="store_true",
+                   help="Surface NSE *-brute scripts (listed only; they bypass "
+                        "the anti-lockout engine).")
+    p.add_argument("--run", action="store_true",
+                   help="Actually execute the discovered 'run' NSE scripts "
+                        "(off by default: discovery only).")
+    p.add_argument("--no-sploit", action="store_true",
+                   help="Skip the local searchsploit (Exploit-DB) lookup.")
     return p
 
 
-def cmd_scan(target: str, ports: str | None) -> int:
+def _print_ports(h: HostResult) -> None:
+    for port in h.open_ports:
+        print(f"  {port}")
+        for cpe in port.service.cpes:
+            print(f"      cpe: {cpe}")
+        for s in port.scripts:
+            first = s.output.strip().splitlines()[0] if s.output.strip() else ""
+            if first:
+                print(f"      [{s.id}] {first}")
+
+
+def _enrich(h: HostResult, args, db) -> None:
+    actions = discover_for_host(
+        h, db, stealth=args.stealth, include_brute=args.nse_brute,
+        run_all_vuln=args.thorough,
+    )
+    run_actions = [a for a in actions if a.action == "run"]
+    list_actions = [a for a in actions if a.action == "list"]
+
+    if run_actions:
+        verb = "Running" if args.run else "Would run"
+        print(f"\n  NSE — {verb} {len(run_actions)} targeted script(s):")
+        for a in run_actions:
+            print(f"    [{a.port}] {a.script}  ({a.reason})")
+
+    if list_actions:
+        print(f"\n  NSE — {len(list_actions)} recommended (not run). Examples:")
+        for a in list_actions[:12]:
+            print(f"    {a.command}   # {a.reason}")
+        if len(list_actions) > 12:
+            print(f"    ... and {len(list_actions) - 12} more (use --thorough to run)")
+
+    if args.run and run_actions:
+        print("\n  NSE results:")
+        for f in execute(run_actions):
+            mark = "!!" if f.kind == "vuln" else "  "
+            print(f"    {mark} [{f.port}/{f.source}] {f.detail}")
+
+    if not args.no_sploit:
+        findings = searchsploit.search_host(h)
+        if findings:
+            print(f"\n  searchsploit (Exploit-DB) — {len(findings)} hit(s):")
+            for f in findings:
+                edb = f.data.get("edb_id", "")
+                print(f"    EDB-{edb}: {f.detail}")
+
+
+def cmd_scan(target: str, args) -> int:
     extra: tuple[str, ...] = ()
-    if ports:
-        extra = ("-p", ports)
+    if args.ports:
+        extra = ("-p", args.ports)
     print(f"[*] Scanning {target} (escalating nmap ladder)...", file=sys.stderr)
     try:
         hosts = escalating_scan(target, extra=extra)
@@ -39,6 +101,7 @@ def cmd_scan(target: str, ports: str | None) -> int:
         print(f"[!] {e}", file=sys.stderr)
         return 2
 
+    db = load_script_db()
     for h in hosts:
         state = "up" if h.up else "down"
         name = f" ({h.hostname})" if h.hostname else ""
@@ -46,13 +109,9 @@ def cmd_scan(target: str, ports: str | None) -> int:
         if not h.open_ports:
             print("  no open ports found")
             continue
-        for port in h.open_ports:
-            print(f"  {port}")
-            for cpe in port.service.cpes:
-                print(f"      cpe: {cpe}")
-            for s in port.scripts:
-                first = s.output.strip().splitlines()[0] if s.output.strip() else ""
-                print(f"      [{s.id}] {first}")
+        _print_ports(h)
+        if db:
+            _enrich(h, args, db)
     return 0
 
 
@@ -62,7 +121,7 @@ def main(argv: list[str] | None = None) -> int:
     if not args.target:
         parser.print_help()
         return 1
-    return cmd_scan(args.target, args.ports)
+    return cmd_scan(args.target, args)
 
 
 if __name__ == "__main__":
