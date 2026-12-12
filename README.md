@@ -32,7 +32,10 @@ automates that glue so you can focus on the interesting part.
 4. **Username harvesting** — SMB RID-brute (netexec), RPC `enumdomusers`
    (rpcclient null session), LDAP anonymous bind (ldapsearch); merged &
    deduped, machine accounts dropped. *(implemented)*
-5. **Quick wins** — anonymous access + a built-in default-creds database.
+5. **Quick wins** — anonymous access (anon FTP, SMB null-session shares) and a
+   built-in default-credentials database (tomcat:tomcat, root:toor, sa:blank,
+   ...), tried before any heavy brute; stops on first hit per service.
+   *(implemented)*
 6. **Credential attack** — hybrid engine (pure Python + netexec/kerbrute/hydra)
    with anti-lockout, dedup, and credential reuse across services.
 7. **Lockout-policy-aware spraying** — read the real AD lockout policy and stay

@@ -14,6 +14,7 @@ from .enrich import searchsploit
 from .enrich.nse import discover_for_host, execute, load_script_db
 from .harvest.users import harvest
 from .model import HostResult
+from .quickwins import quick_wins
 from .scan.banner import identify_host
 from .scan.nmap_scan import NmapNotFound, escalating_scan
 
@@ -49,6 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "ports are open.")
     p.add_argument("--domain", default="",
                    help="AD domain (helps LDAP harvesting build the base DN).")
+    p.add_argument("--no-quickwins", action="store_true",
+                   help="Skip anonymous-access and default-credential checks.")
     return p
 
 
@@ -103,6 +106,20 @@ _SMB_PORTS = {139, 445}
 _LDAP_PORTS = {389, 636, 3268, 3269}
 
 
+def _quickwins(h: HostResult) -> None:
+    qw = quick_wins(h)
+    if not qw.findings:
+        return
+    print("\n  Quick wins:")
+    for f in qw.findings:
+        if f.kind == "default-creds":
+            print(f"    !! [{f.port}/{f.service}] {f.detail}")
+        elif f.kind == "anonymous-access":
+            print(f"    !! [{f.port}/{f.service}] {f.detail}")
+        elif f.kind == "default-creds-todo":
+            print(f"    -> [{f.port}/{f.service}] {f.detail}")
+
+
 def _harvest(h: HostResult, args) -> None:
     open_nums = {p.port for p in h.open_ports}
     has_smb = bool(open_nums & _SMB_PORTS)
@@ -145,6 +162,8 @@ def cmd_scan(target: str, args) -> int:
         _print_ports(h)
         if db:
             _enrich(h, args, db)
+        if not args.no_quickwins:
+            _quickwins(h)
         if not args.no_harvest:
             _harvest(h, args)
     return 0
