@@ -13,6 +13,7 @@ from . import __version__
 from .enrich import searchsploit
 from .enrich.nse import discover_for_host, execute, load_script_db
 from .model import HostResult
+from .scan.banner import identify_host
 from .scan.nmap_scan import NmapNotFound, escalating_scan
 
 
@@ -40,6 +41,8 @@ def build_parser() -> argparse.ArgumentParser:
                         "(off by default: discovery only).")
     p.add_argument("--no-sploit", action="store_true",
                    help="Skip the local searchsploit (Exploit-DB) lookup.")
+    p.add_argument("--no-banner", action="store_true",
+                   help="Skip raw-socket banner grabbing for unknown services.")
     return p
 
 
@@ -103,6 +106,8 @@ def cmd_scan(target: str, args) -> int:
 
     db = load_script_db()
     for h in hosts:
+        if not args.no_banner and h.open_ports:
+            h = identify_host(h)
         state = "up" if h.up else "down"
         name = f" ({h.hostname})" if h.hostname else ""
         print(f"\n{h.address}{name} — {state}  [scan stage: {h.scan_stage}]")
