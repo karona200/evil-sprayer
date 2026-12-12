@@ -1,0 +1,29 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+
+# Engagement data — NEVER commit scan output, loot, or client data
+loot/
+output/
+*.nmap
+*.gnmap
+*.xml
+scans/
+creds/
+*.pot
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store
