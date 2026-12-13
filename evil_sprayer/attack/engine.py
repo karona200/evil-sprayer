@@ -142,3 +142,37 @@ class SprayEngine:
             for user, password in sorted(creds):
                 self._try(t, user, password)
         return self.found[before:]
+
+    # -- state persistence (resume) ----------------------------------------
+
+    def snapshot(self) -> dict:
+        """Serialisable state so a run can be stopped and resumed."""
+        return {
+            "tried": [list(k) for k in self._tried],
+            "solved": [list(k) for k in self._solved],
+            "attempts": dict(self._attempts),
+            "found": [{
+                "service": r.service, "host": r.host, "port": r.port,
+                "username": r.username, "password": r.password,
+                "valid": r.valid, "note": r.note,
+            } for r in self.found],
+            "stats": vars(self.stats),
+        }
+
+    def restore(self, data: dict) -> None:
+        """Seed this engine from a snapshot() dict (prior run), so already-tried
+        pairs and solved users are skipped and found creds carry forward."""
+        for t in data.get("tried", []):
+            self._tried.add((t[0], int(t[1]), t[2], t[3]))
+        for s in data.get("solved", []):
+            self._solved.add((s[0], int(s[1]), s[2]))
+        for u, n in data.get("attempts", {}).items():
+            self._attempts[u] = int(n)
+        for r in data.get("found", []):
+            self.found.append(CredResult(
+                r["service"], r["host"], int(r["port"]),
+                r["username"], r["password"], bool(r["valid"]), r.get("note", "")))
+        st = data.get("stats", {})
+        for k, v in st.items():
+            if hasattr(self.stats, k):
+                setattr(self.stats, k, int(v))

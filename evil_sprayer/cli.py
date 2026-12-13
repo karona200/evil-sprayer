@@ -18,6 +18,7 @@ from .attack.lockout import describe, fetch_policy, safe_max_tries
 from .enrich import searchsploit
 from .enrich.nse import discover_for_host, execute, load_script_db
 from .harvest.users import harvest
+from .loot import load_state, save_state, write_valid_creds
 from .model import HostResult
 from .quickwins import quick_wins
 from .rules import apply_rules, load_rules
@@ -77,6 +78,11 @@ def build_parser() -> argparse.ArgumentParser:
     g.add_argument("--auto-lockout", action="store_true",
                    help="Read the domain lockout policy (nxc --pass-pol) and "
                         "auto-cap attempts/user safely under the threshold.")
+    g.add_argument("--session", default=None,
+                   help="State file: resume a prior run and save progress to it "
+                        "(skips already-tried pairs).")
+    g.add_argument("--loot", default=None,
+                   help="Write valid credentials to this file (+ .json sidecar).")
     return p
 
 
@@ -237,6 +243,10 @@ def _attack(hosts: list[HostResult], users: list[str], args) -> None:
 
     policy = Policy(delay=args.delay, max_tries_per_user=max_tries)
     engine = SprayEngine(policy=policy)
+    if args.session and load_state(engine, args.session):
+        print(f"[*] Resumed session {args.session} "
+              f"({engine.stats.attempts} prior attempts, "
+              f"{len(engine.found)} creds).", file=sys.stderr)
     mode = "brute" if args.brute else "spray"
     svc_list = ", ".join(sorted({t.service for t in targets}))
     print(f"\n[*] Credential {mode}: {len(users)} user(s) x {len(passwords)} "
@@ -245,14 +255,22 @@ def _attack(hosts: list[HostResult], users: list[str], args) -> None:
         print(f"    anti-lockout: delay={args.delay}s "
               f"max-tries/user={args.max_tries}", file=sys.stderr)
 
-    engine.spray(targets, users, passwords, mode=mode)
-    if not args.no_reuse and engine.found:
-        engine.reuse(targets)
+    try:
+        engine.spray(targets, users, passwords, mode=mode)
+        if not args.no_reuse and engine.found:
+            engine.reuse(targets)
+    finally:
+        # Persist progress even on Ctrl-C, so --session can resume it.
+        if args.session:
+            save_state(engine, args.session)
 
     if engine.found:
         print(f"\n[+] VALID CREDENTIALS ({len(engine.found)}):")
         for r in engine.found:
             print(f"    {r.host}:{r.port}/{r.service}  {r.username}:{r.password or '<blank>'}")
+        if args.loot:
+            n = write_valid_creds(engine.found, args.loot)
+            print(f"[*] Wrote {n} cred(s) to {args.loot} (+ .json)", file=sys.stderr)
     else:
         print("\n[-] No valid credentials found.")
     s = engine.stats

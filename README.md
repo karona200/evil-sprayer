@@ -48,7 +48,10 @@ automates that glue so you can focus on the interesting part.
    files (case/rotate/duplicate/insert/substitute/append + rejection rules)
    over the password list. Validated against best64/leetspeak/rockyou-30000.
    *(implemented)*
-9. **Resume + loot output** — stop/resume without repeating work.
+9. **Resume + loot output** — `--session` persists engine state (atomic JSON,
+   saved even on Ctrl-C) so a stopped run resumes without repeating work;
+   `--loot` writes valid creds (TSV + JSON sidecar) ready to feed onward.
+   *(implemented)*
 10. **Report** — ports, services, what worked where, next steps.
 
 ## Install
