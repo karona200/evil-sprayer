@@ -1,9 +1,9 @@
 """evil-sprayer command-line entry point.
 
-Stages wired: 1) escalating nmap scan, 2) dynamic NSE discovery + searchsploit,
-3) banner service-ID, 4) username harvesting, 5) quick wins, 6) credential
-spray/brute engine. Later stages (lockout-policy-aware spraying, hashcat rules,
-resume/loot, report) plug in here as they land.
+All ten stages are wired: 1) escalating nmap scan, 2) dynamic NSE discovery +
+searchsploit, 3) banner service-ID, 4) username harvesting, 5) quick wins,
+6) credential spray/brute engine, 7) lockout-policy-aware spraying, 8) hashcat
+rules, 9) resume/loot, 10) report.
 """
 from __future__ import annotations
 
@@ -19,8 +19,10 @@ from .enrich import searchsploit
 from .enrich.nse import discover_for_host, execute, load_script_db
 from .harvest.users import harvest
 from .loot import load_state, save_state, write_valid_creds
-from .model import HostResult
+from .model import Finding, HostResult
+from .attack.checkers import CredResult
 from .quickwins import quick_wins
+from .report import Report, render_markdown, render_summary
 from .rules import apply_rules, load_rules
 from .scan.banner import identify_host
 from .scan.nmap_scan import NmapNotFound, escalating_scan
@@ -59,6 +61,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="AD domain (helps LDAP harvesting build the base DN).")
     p.add_argument("--no-quickwins", action="store_true",
                    help="Skip anonymous-access and default-credential checks.")
+    p.add_argument("-o", "--output", default=None,
+                   help="Write the full Markdown report to this file.")
 
     g = p.add_argument_group("credential attack (Stage 6)")
     g.add_argument("-u", "--users", default=None,
@@ -97,7 +101,8 @@ def _print_ports(h: HostResult) -> None:
                 print(f"      [{s.id}] {first}")
 
 
-def _enrich(h: HostResult, args, db) -> None:
+def _enrich(h: HostResult, args, db) -> list[Finding]:
+    collected: list[Finding] = []
     actions = discover_for_host(
         h, db, stealth=args.stealth, include_brute=args.nse_brute,
         run_all_vuln=args.thorough,
@@ -123,6 +128,7 @@ def _enrich(h: HostResult, args, db) -> None:
         for f in execute(run_actions):
             mark = "!!" if f.kind == "vuln" else "  "
             print(f"    {mark} [{f.port}/{f.source}] {f.detail}")
+            collected.append(f)
 
     if not args.no_sploit:
         findings = searchsploit.search_host(h)
@@ -131,16 +137,18 @@ def _enrich(h: HostResult, args, db) -> None:
             for f in findings:
                 edb = f.data.get("edb_id", "")
                 print(f"    EDB-{edb}: {f.detail}")
+            collected.extend(findings)
+    return collected
 
 
 _SMB_PORTS = {139, 445}
 _LDAP_PORTS = {389, 636, 3268, 3269}
 
 
-def _quickwins(h: HostResult) -> None:
+def _quickwins(h: HostResult) -> list[Finding]:
     qw = quick_wins(h)
     if not qw.findings:
-        return
+        return []
     print("\n  Quick wins:")
     for f in qw.findings:
         if f.kind == "default-creds":
@@ -149,6 +157,7 @@ def _quickwins(h: HostResult) -> None:
             print(f"    !! [{f.port}/{f.service}] {f.detail}")
         elif f.kind == "default-creds-todo":
             print(f"    -> [{f.port}/{f.service}] {f.detail}")
+    return qw.findings
 
 
 def _harvest(h: HostResult, args) -> list[str]:
@@ -217,12 +226,12 @@ def _auto_lockout(hosts: list[HostResult], users: list[str],
     return safe if current_max is None else min(current_max, safe)
 
 
-def _attack(hosts: list[HostResult], users: list[str], args) -> None:
+def _attack(hosts: list[HostResult], users: list[str], args) -> list[CredResult]:
     passwords = _load_list(args.passwords)
     if not passwords:
         print("\n[*] No --passwords given; skipping credential attack. "
               "(Recon/quick-wins only.)", file=sys.stderr)
-        return
+        return []
     if args.rules:
         base = len(passwords)
         passwords = apply_rules(passwords, load_rules(args.rules))
@@ -231,11 +240,11 @@ def _attack(hosts: list[HostResult], users: list[str], args) -> None:
     if not users:
         print("\n[!] No usernames (none given and none harvested); cannot spray.",
               file=sys.stderr)
-        return
+        return []
     targets = _targets_for(hosts)
     if not targets:
         print("\n[!] No sprayable services found.", file=sys.stderr)
-        return
+        return []
 
     max_tries = args.max_tries
     if args.auto_lockout:
@@ -277,6 +286,7 @@ def _attack(hosts: list[HostResult], users: list[str], args) -> None:
     print(f"    attempts={s.attempts} valid={s.valid} "
           f"skipped(dedup={s.skipped_dedup}, solved={s.skipped_solved}, "
           f"lockout={s.skipped_lockout})", file=sys.stderr)
+    return engine.found
 
 
 def cmd_scan(target: str, args) -> int:
@@ -292,7 +302,9 @@ def cmd_scan(target: str, args) -> int:
 
     db = load_script_db()
     identified: list[HostResult] = []
+    findings: list[Finding] = []
     harvested: list[str] = []
+    domain = args.domain
     seen_users: set[str] = set()
     for h in hosts:
         if not args.no_banner and h.open_ports:
@@ -306,9 +318,9 @@ def cmd_scan(target: str, args) -> int:
             continue
         _print_ports(h)
         if db:
-            _enrich(h, args, db)
+            findings += _enrich(h, args, db)
         if not args.no_quickwins:
-            _quickwins(h)
+            findings += _quickwins(h)
         if not args.no_harvest:
             for u in _harvest(h, args):
                 if u.lower() not in seen_users:
@@ -317,7 +329,16 @@ def cmd_scan(target: str, args) -> int:
 
     # Stage 6: credential attack across all discovered targets.
     users = _load_list(args.users) or harvested
-    _attack(identified, users, args)
+    creds = _attack(identified, users, args)
+
+    # Stage 10: final report.
+    report = Report(hosts=identified, findings=findings, creds=creds,
+                    harvested_users=harvested, domain=domain)
+    print(render_summary(report))
+    if args.output:
+        with open(args.output, "w", encoding="utf-8") as fh:
+            fh.write(render_markdown(report))
+        print(f"[*] Full report written to {args.output}", file=sys.stderr)
     return 0
 
 

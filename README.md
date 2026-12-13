@@ -16,7 +16,7 @@ which NSE script fits which service, not locking out AD accounts while spraying,
 and not wasting time retrying credentials you already tried. evil-sprayer
 automates that glue so you can focus on the interesting part.
 
-## Pipeline (planned)
+## Pipeline
 
 1. **Escalating nmap scan** — plain → `-Pn` → `-n` → slower/evasive, until a
    scan yields open ports. *(implemented)*
@@ -52,7 +52,9 @@ automates that glue so you can focus on the interesting part.
    saved even on Ctrl-C) so a stopped run resumes without repeating work;
    `--loot` writes valid creds (TSV + JSON sidecar) ready to feed onward.
    *(implemented)*
-10. **Report** — ports, services, what worked where, next steps.
+10. **Report** — a concise terminal summary always, plus a full Markdown report
+    with `-o`: ports, services, findings, what worked where, and next steps.
+    *(implemented)*
 
 ## Install
 
