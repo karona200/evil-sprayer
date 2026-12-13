@@ -14,6 +14,7 @@ import sys
 from . import __version__
 from .attack.checkers import CHECKERS
 from .attack.engine import Policy, SprayEngine, Target
+from .attack.lockout import describe, fetch_policy, safe_max_tries
 from .enrich import searchsploit
 from .enrich.nse import discover_for_host, execute, load_script_db
 from .harvest.users import harvest
@@ -70,6 +71,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Max attempts per username (lockout guard).")
     g.add_argument("--no-reuse", action="store_true",
                    help="Do not spray found creds across other targets.")
+    g.add_argument("--auto-lockout", action="store_true",
+                   help="Read the domain lockout policy (nxc --pass-pol) and "
+                        "auto-cap attempts/user safely under the threshold.")
     return p
 
 
@@ -177,6 +181,33 @@ def _targets_for(hosts: list[HostResult]) -> list[Target]:
     return targets
 
 
+def _auto_lockout(hosts: list[HostResult], users: list[str],
+                  passwords: list[str], current_max: int | None) -> int | None:
+    """Read the domain lockout policy and return a safe max-tries/user.
+    Keeps an explicit --max-tries if the user already set one (uses the lower)."""
+    smb_host = next((h.address for h in hosts for p in h.open_ports
+                     if p.port in _SMB_PORTS), None)
+    if smb_host is None:
+        print("[*] --auto-lockout: no SMB host to query policy from.", file=sys.stderr)
+        return current_max
+    # Try null session first; fall back to the first harvested/supplied cred.
+    u, pw = ("", "")
+    pol = fetch_policy(smb_host)
+    if pol is None and users and passwords:
+        u, pw = users[0], passwords[0]
+        pol = fetch_policy(smb_host, username=u, password=pw)
+    if pol is None:
+        print("[*] --auto-lockout: could not read password policy (need a valid "
+              "low-priv cred?). Spraying with your --max-tries as-is.", file=sys.stderr)
+        return current_max
+    print(f"[*] Lockout policy: {describe(pol)}")
+    safe = safe_max_tries(pol)
+    if safe is None:
+        return current_max
+    # Respect the tighter of the discovered-safe cap and any explicit --max-tries.
+    return safe if current_max is None else min(current_max, safe)
+
+
 def _attack(hosts: list[HostResult], users: list[str], args) -> None:
     passwords = _load_list(args.passwords)
     if not passwords:
@@ -192,7 +223,11 @@ def _attack(hosts: list[HostResult], users: list[str], args) -> None:
         print("\n[!] No sprayable services found.", file=sys.stderr)
         return
 
-    policy = Policy(delay=args.delay, max_tries_per_user=args.max_tries)
+    max_tries = args.max_tries
+    if args.auto_lockout:
+        max_tries = _auto_lockout(hosts, users, passwords, max_tries)
+
+    policy = Policy(delay=args.delay, max_tries_per_user=max_tries)
     engine = SprayEngine(policy=policy)
     mode = "brute" if args.brute else "spray"
     svc_list = ", ".join(sorted({t.service for t in targets}))

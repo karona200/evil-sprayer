@@ -41,8 +41,9 @@ automates that glue so you can focus on the interesting part.
    password-outer spraying (or `--brute`), with anti-lockout (`--delay`,
    `--max-tries`), dedup (never the same pair / a solved user twice), and
    credential reuse across every target. *(implemented)*
-7. **Lockout-policy-aware spraying** — read the real AD lockout policy and stay
-   under the threshold automatically.
+7. **Lockout-policy-aware spraying** — `--auto-lockout` reads the real AD
+   lockout policy (netexec `--pass-pol`) and auto-caps attempts/user safely
+   under the threshold, so spraying can't lock accounts. *(implemented)*
 8. **Hashcat `.rule` engine** — real rule-file support over the wordlist.
 9. **Resume + loot output** — stop/resume without repeating work.
 10. **Report** — ports, services, what worked where, next steps.
