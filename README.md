@@ -44,7 +44,10 @@ automates that glue so you can focus on the interesting part.
 7. **Lockout-policy-aware spraying** — `--auto-lockout` reads the real AD
    lockout policy (netexec `--pass-pol`) and auto-caps attempts/user safely
    under the threshold, so spraying can't lock accounts. *(implemented)*
-8. **Hashcat `.rule` engine** — real rule-file support over the wordlist.
+8. **Hashcat `.rule` engine** — `--rules file.rule` applies real hashcat rule
+   files (case/rotate/duplicate/insert/substitute/append + rejection rules)
+   over the password list. Validated against best64/leetspeak/rockyou-30000.
+   *(implemented)*
 9. **Resume + loot output** — stop/resume without repeating work.
 10. **Report** — ports, services, what worked where, next steps.
 
@@ -66,6 +69,10 @@ evil-sprayer 10.10.10.5 --stealth           # list vuln scripts, don't run them
 evil-sprayer 10.10.10.5 -u users.txt -P rockyou.txt --delay 2 --max-tries 3
 evil-sprayer 10.10.10.5 -P 'Summer2024!,Welcome1'   # users default to harvested
 evil-sprayer 10.10.10.5 -u admin -P pwlist.txt --brute
+
+# expand passwords with a hashcat rule file, lockout-aware against AD
+evil-sprayer 10.10.10.5 -P base.txt --rules /usr/share/hashcat/rules/best64.rule \
+    --auto-lockout
 ```
 
 ## Development

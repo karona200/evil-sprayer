@@ -20,6 +20,7 @@ from .enrich.nse import discover_for_host, execute, load_script_db
 from .harvest.users import harvest
 from .model import HostResult
 from .quickwins import quick_wins
+from .rules import apply_rules, load_rules
 from .scan.banner import identify_host
 from .scan.nmap_scan import NmapNotFound, escalating_scan
 
@@ -63,6 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Username, comma-list, or file. Defaults to harvested users.")
     g.add_argument("-P", "--passwords", default=None,
                    help="Password, comma-list, or file. Required to spray.")
+    g.add_argument("--rules", default=None,
+                   help="Hashcat .rule file to expand the password list.")
     g.add_argument("--brute", action="store_true",
                    help="User-outer brute mode (default is lockout-safe spray).")
     g.add_argument("--delay", type=float, default=0.0,
@@ -214,6 +217,11 @@ def _attack(hosts: list[HostResult], users: list[str], args) -> None:
         print("\n[*] No --passwords given; skipping credential attack. "
               "(Recon/quick-wins only.)", file=sys.stderr)
         return
+    if args.rules:
+        base = len(passwords)
+        passwords = apply_rules(passwords, load_rules(args.rules))
+        print(f"[*] Rules: expanded {base} -> {len(passwords)} password candidates",
+              file=sys.stderr)
     if not users:
         print("\n[!] No usernames (none given and none harvested); cannot spray.",
               file=sys.stderr)
