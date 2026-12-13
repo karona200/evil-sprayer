@@ -10,6 +10,8 @@ also uses them to try anonymous logins and default creds.
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
 from dataclasses import dataclass
 
 
@@ -92,10 +94,75 @@ def check_http_basic(host: str, username: str, password: str, *, port: int = 80,
     return CredResult("http", host, port, username, password, valid, note)
 
 
+# --- tool-delegating checkers (nxc for SMB/WinRM, xfreerdp for RDP) ---------
+
+def _run_tool(cmd: list[str], *, timeout: int = 30) -> str:
+    if shutil.which(cmd[0]) is None:
+        return "__MISSING__"
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True,
+                           timeout=timeout, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return p.stdout + p.stderr
+
+
+def parse_nxc_auth(text: str) -> bool:
+    """netexec marks valid creds with '[+]' (and '(Pwn3d!)' for admin)."""
+    return "[+]" in (text or "")
+
+
+def parse_xfreerdp_auth(text):
+    """Conservative: only True on an explicit success marker; any auth-failure
+    or logon-failure string is False."""
+    t = (text or "").upper()
+    if "AUTHENTICATION_FAILED" in t or "LOGON_FAILURE" in t or "ACCESS_DENIED" in t:
+        return False
+    return "EXIT STATUS 0" in t or "AUTHENTICATION ONLY, EXIT STATUS 0" in t
+
+
+def check_smb(host, username, password, *, port=445, domain="",
+              runner=_run_tool, service="smb"):
+    cmd = ["nxc", "smb", host, "-u", username, "-p", password]
+    if domain:
+        cmd += ["-d", domain]
+    out = runner(cmd, timeout=40)
+    valid = out != "__MISSING__" and parse_nxc_auth(out)
+    note = "nxc missing" if out == "__MISSING__" else ("[+]" if valid else "rejected")
+    return CredResult(service, host, port, username, password, valid, note)
+
+
+def check_winrm(host, username, password, *, port=5985, domain="", runner=_run_tool):
+    cmd = ["nxc", "winrm", host, "-u", username, "-p", password]
+    if domain:
+        cmd += ["-d", domain]
+    out = runner(cmd, timeout=40)
+    valid = out != "__MISSING__" and parse_nxc_auth(out)
+    return CredResult("winrm", host, port, username, password, valid,
+                      "nxc missing" if out == "__MISSING__" else ("ok" if valid else "rejected"))
+
+
+def check_rdp(host, username, password, *, port=3389, runner=_run_tool):
+    # xfreerdp /auth-only validates credentials without opening a session.
+    cmd = ["xfreerdp", f"/v:{host}:{port}", f"/u:{username}",
+           f"/p:{password}", "/auth-only", "+auth-only", "/cert:ignore"]
+    out = runner(cmd, timeout=30)
+    valid = out != "__MISSING__" and parse_xfreerdp_auth(out)
+    return CredResult("rdp", host, port, username, password, valid,
+                      "xfreerdp missing" if out == "__MISSING__" else ("ok" if valid else "rejected"))
+
+
 # Map a service name to its checker (for the quick-wins / engine dispatch).
 CHECKERS = {
     "ftp": check_ftp,
     "ssh": check_ssh,
     "http": check_http_basic,
     "https": check_http_basic,
+    "smb": check_smb,
+    "microsoft-ds": check_smb,
+    "netbios-ssn": check_smb,
+    "winrm": check_winrm,
+    "wsman": check_winrm,
+    "rdp": check_rdp,
+    "ms-wbt-server": check_rdp,
 }

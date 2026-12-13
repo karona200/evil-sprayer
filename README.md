@@ -36,8 +36,11 @@ automates that glue so you can focus on the interesting part.
    built-in default-credentials database (tomcat:tomcat, root:toor, sa:blank,
    ...), tried before any heavy brute; stops on first hit per service.
    *(implemented)*
-6. **Credential attack** — hybrid engine (pure Python + netexec/kerbrute/hydra)
-   with anti-lockout, dedup, and credential reuse across services.
+6. **Credential attack** — hybrid engine: pure-Python checkers (FTP/SSH/HTTP)
+   + delegation to netexec (SMB/WinRM) and xfreerdp (RDP). Lockout-safe
+   password-outer spraying (or `--brute`), with anti-lockout (`--delay`,
+   `--max-tries`), dedup (never the same pair / a solved user twice), and
+   credential reuse across every target. *(implemented)*
 7. **Lockout-policy-aware spraying** — read the real AD lockout policy and stay
    under the threshold automatically.
 8. **Hashcat `.rule` engine** — real rule-file support over the wordlist.
@@ -54,9 +57,14 @@ pip install -e ".[dev]"
 ## Usage
 
 ```bash
-evil-sprayer 10.10.10.5                 # escalating scan
-evil-sprayer 10.10.10.5 -p 22,80,445    # restrict ports
-evil-sprayer 10.10.10.5 --stealth       # list vuln scripts, don't run them
+evil-sprayer 10.10.10.5                     # escalating scan + recon + quick wins
+evil-sprayer 10.10.10.5 -p 22,80,445        # restrict ports
+evil-sprayer 10.10.10.5 --stealth           # list vuln scripts, don't run them
+
+# credential attack (Stage 6): spray a password list, lockout-safe
+evil-sprayer 10.10.10.5 -u users.txt -P rockyou.txt --delay 2 --max-tries 3
+evil-sprayer 10.10.10.5 -P 'Summer2024!,Welcome1'   # users default to harvested
+evil-sprayer 10.10.10.5 -u admin -P pwlist.txt --brute
 ```
 
 ## Development

@@ -53,3 +53,34 @@ def test_check_http_basic_builds_url_and_passes_auth():
     url, kw = sess.last
     assert url == "http://10.0.0.1:8080/manager"
     assert kw["auth"] == ("admin", "pw")
+
+
+def test_parse_nxc_auth():
+    from evil_sprayer.attack.checkers import parse_nxc_auth
+    assert parse_nxc_auth("SMB 10.0.0.1 445 DC [+] CORP\\admin:Passw0rd (Pwn3d!)") is True
+    assert parse_nxc_auth("SMB 10.0.0.1 445 DC [-] CORP\\admin:wrong STATUS_LOGON_FAILURE") is False
+    assert parse_nxc_auth("") is False
+
+
+def test_parse_xfreerdp_auth():
+    from evil_sprayer.attack.checkers import parse_xfreerdp_auth
+    assert parse_xfreerdp_auth("Authentication only, exit status 0") is True
+    assert parse_xfreerdp_auth("[ERROR] ... ERRCONNECT_AUTHENTICATION_FAILED") is False
+    assert parse_xfreerdp_auth("STATUS_LOGON_FAILURE") is False
+    assert parse_xfreerdp_auth("random noise") is False  # conservative default
+
+
+def test_check_smb_and_rdp_with_injected_runner():
+    from evil_sprayer.attack.checkers import check_rdp, check_smb
+    ok_smb = check_smb("h", "admin", "pw",
+                       runner=lambda cmd, timeout=40: "[+] CORP\\admin:pw (Pwn3d!)")
+    assert ok_smb.valid is True and ok_smb.service == "smb"
+    bad_smb = check_smb("h", "admin", "pw",
+                        runner=lambda cmd, timeout=40: "[-] rejected")
+    assert bad_smb.valid is False
+    missing = check_smb("h", "a", "b", runner=lambda cmd, timeout=40: "__MISSING__")
+    assert missing.valid is False and "missing" in missing.note
+
+    ok_rdp = check_rdp("h", "u", "p",
+                       runner=lambda cmd, timeout=30: "Authentication only, exit status 0")
+    assert ok_rdp.valid is True and ok_rdp.service == "rdp"
