@@ -1,7 +1,7 @@
 # evil-sprayer
 
 A recon + credential-spray/brute-force **orchestrator** for OSCP-style
-engagements. It is not another hydra wrapper — it chains the whole flow:
+engagements. It is not another hydra wrapper, it chains the whole flow:
 
 > land on the network → scan → figure out what's actually running →
 > harvest usernames → try the quick wins → spray/brute the rest **safely**
